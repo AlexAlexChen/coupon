@@ -1,0 +1,22 @@
+# Demo profile: no MySQL/Kafka needed.
+#   java -jar merchants/target/ImoocMerchants.jar --spring.profiles.active=demo
+# Merchants table lives in an in-memory H2 DB (resets on restart).
+# Template publish goes over HTTP to passbook's demo ingest endpoints
+# instead of Kafka (merchant record first, then the template), so start
+# passbook before dropping a template.
+coupon:
+  demo:
+    enabled: true
+    passbook-url: http://localhost:9528
+spring:
+  datasource:
+    url: jdbc:h2:mem:coupon-demo;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+logging:
+  level:
+    root: INFO

@@ -15,6 +15,7 @@ import org.apache.hadoop.hbase.client.Mutation;
 import org.apache.hadoop.hbase.client.Put;
 import org.apache.hadoop.hbase.util.Bytes;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Profile;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -31,6 +32,7 @@ import java.util.List;
  */
 @Slf4j
 @Service
+@Profile("!demo")
 public class GainPassTemplateServiceImpl implements IGainPassTemplateService {
 
     /** HBase 客户端 */
@@ -62,6 +64,11 @@ public class GainPassTemplateServiceImpl implements IGainPassTemplateService {
         } catch (Exception ex) {
             log.error("Gain PassTemplate Error: {}",
                     JSON.toJSONString(request.getPassTemplate()));
+            return Response.failure("Gain PassTemplate Error!");
+        }
+
+        if (null == passTemplate) {
+            log.error("Gain PassTemplate Error: template {} not found", passTemplateId);
             return Response.failure("Gain PassTemplate Error!");
         }
 

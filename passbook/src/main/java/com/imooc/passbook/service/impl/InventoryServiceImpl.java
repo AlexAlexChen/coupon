@@ -21,6 +21,7 @@ import org.apache.hadoop.hbase.filter.LongComparator;
 import org.apache.hadoop.hbase.filter.SingleColumnValueFilter;
 import org.apache.hadoop.hbase.util.Bytes;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
 
@@ -37,6 +38,7 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Service
+@Profile("!demo")
 public class InventoryServiceImpl implements IInventoryService {
 
     /** Hbase 客户端 */
@@ -96,7 +98,7 @@ public class InventoryServiceImpl implements IInventoryService {
                         Bytes.toBytes(Constants.PassTemplateTable.FAMILY_C),
                         Bytes.toBytes(Constants.PassTemplateTable.LIMIT),
                         CompareFilter.CompareOp.EQUAL,
-                        Bytes.toBytes("-1")
+                        new LongComparator(-1L)
                 )
         );
 

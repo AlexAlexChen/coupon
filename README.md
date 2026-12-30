@@ -59,110 +59,124 @@ coupon/
 │   ├── pom.xml
 │   └── src/main/resources/application.yml
 ├── docker-compose.yml   # MySQL + Redis + Kafka/ZooKeeper + HBase for local dev
+├── demo.sh              # full demo flow against running services
 └── .env.example         # copy to .env; never commit real passwords
 ```
 
 ## Running locally
 
-### 1. Start the middleware
+### Option A — demo profile (recommended for recording; no middleware)
+
+The `demo` Spring profile replaces MySQL with in-memory H2, HBase/Redis
+with in-memory service implementations (`com.imooc.passbook.demo`), and
+Kafka with an HTTP ingest endpoint on passbook. The production profile
+and its MySQL/Redis/Kafka/HBase wiring are unchanged. Demo state resets
+on restart. This exact flow was run end to end on 2026-12-30
+(create merchant → drop template → create user → inventory → claim →
+my passes → redeem → second redeem fails → used passes).
 
 ```bash
-cp .env.example .env        # set MYSQL_ROOT_PASSWORD etc.
+# JDK 8 + Maven (macOS / Homebrew)
+brew install --cask temurin@8
+brew install maven
+export JAVA_HOME=$(/usr/libexec/java_home -v 1.8)
+java -version   # must say 1.8.x
+
+# build both services (from the repo root)
+mvn -f merchants/pom.xml -DskipTests package
+mvn -f passbook/pom.xml -DskipTests package
+
+# terminal 1 — passbook :9528
+java -jar passbook/target/UserPassbook.jar --spring.profiles.active=demo
+# terminal 2 — merchants :9527
+java -jar merchants/target/ImoocMerchants.jar --spring.profiles.active=demo
+
+# terminal 3 — full demo flow (发券 -> 领券 -> 核销, incl. double-redeem failure)
+./demo.sh
+```
+
+Notes:
+
+- Start passbook before dropping a template: in demo profile merchants
+  POSTs the merchant record + template JSON to
+  `http://localhost:9528/passbook/demo/{merchant,template}` instead of
+  publishing to Kafka (override with `--coupon.demo.passbook-url=...`).
+- Re-running `demo.sh` against already-running services fails at
+  "create merchant" (duplicate name) / template drop (duplicate row key).
+  Restart both services for a clean take.
+- Claim requires `limit >= 2` (the service rejects `limit <= 1` unless
+  `-1` = unlimited) and the current time inside `[start, end)`.
+  `demo.sh` uses limit 100 and a yesterday..+30d window.
+
+### Option B — full middleware stack (docker compose)
+
+```bash
+cp .env.example .env        # set MYSQL_ROOT_PASSWORD
 docker compose up -d        # MySQL 3306, Redis 6379, Kafka 9092, HBase ZK 2181
+set -a; source .env; set +a # SPRING_DATASOURCE_PASSWORD must match MYSQL_ROOT_PASSWORD
+
+# one-time: create the HBase namespace/tables (pb:user/pass/passtemplate/feedback)
+docker exec -i coupon-hbase hbase shell < passbook/src/main/resources/passbook.hsh
+
+export JAVA_HOME=$(/usr/libexec/java_home -v 1.8)
+mvn -f merchants/pom.xml -DskipTests package
+mvn -f passbook/pom.xml -DskipTests package
+java -jar passbook/target/UserPassbook.jar    # :9528
+java -jar merchants/target/ImoocMerchants.jar # :9527
+./demo.sh
 ```
 
 The compose file publishes exactly the host ports the committed
-`application.yml` files expect (`127.0.0.1:3306/6379/9092/2181`), so no
-config edits are needed for a default local run — except the two items
-in [Configuration notes](#configuration-notes) below.
+`application.yml` files expect (`127.0.0.1:3306/6379/9092/2181`), and
+`spring.jpa.hibernate.ddl-auto=update` creates the `merchants` table.
+Caveats, honestly: this stack has **not** been smoke-tested end to end;
+`mysql:5.7` and `harisekhon/hbase:latest` are amd64-only images (pinned
+with `platform: linux/amd64`, so they run emulated on Apple Silicon),
+and the HBase image/shell path in particular may need adjustment on
+first run. Use Option A for recordings.
 
-### 2. Create the database (if not auto-created)
-
-The compose MySQL service creates database `passbook` on first start
-(`MYSQL_DATABASE=passbook`). Tables are created by the services /
-seeded per the module code; check `merchants` and `passbook` resources
-for any SQL scripts before first run.
-
-### 3. Run the services (JDK 8)
-
-```bash
-# terminal 1 — merchants
-cd merchants && mvn spring-boot:run         # http://localhost:9527
-# (./mvnw will not work: .mvn/wrapper/maven-wrapper.jar is not in the repo;
-#  use an installed Maven 3.x with JDK 8, or java -jar target/ImoocMerchants.jar
-#  after mvn -DskipTests package)
-
-# terminal 2 — passbook
-cd passbook && mvn spring-boot:run          # http://localhost:9528
-```
-
-Logs: `merchants/imooc-merchants.log`, `passbook/imooc-passbook.log`
-(logging level `debug` in the committed config).
+Logs: `imooc-merchants.log` / `imooc-passbook.log` in the working
+directory you start each jar from.
 
 ## Configuration notes
 
-Both `application.yml` files currently hardcode local values. Before
-publishing or deploying anywhere, externalize them (Spring Boot relaxed
-binding makes this a no-code change):
-
-| Setting | Current value | Env override |
+| Setting | Default | Env override |
 |---|---|---|
 | Datasource URL | `jdbc:mysql://127.0.0.1:3306/passbook?autoReconnect=true` | `SPRING_DATASOURCE_URL` |
 | Datasource user | `root` | `SPRING_DATASOURCE_USERNAME` |
-| Datasource password | *(empty in main config; a real password is hardcoded in the **test** `application.yml` files — remove it)* | `SPRING_DATASOURCE_PASSWORD` |
+| Datasource password | *(empty)* | `SPRING_DATASOURCE_PASSWORD` |
 | Kafka bootstrap | `127.0.0.1:9092` | `SPRING_KAFKA_BOOTSTRAP_SERVERS` |
 | Redis host/port | `127.0.0.1:6379` | `SPRING_REDIS_HOST` / `SPRING_REDIS_PORT` |
 | HBase quorum | `127.0.0.1:2181` | `SPRING_DATA_HBASE_QUORUM` |
+| HBase rootDir | `file:///tmp/hbase/root_dir` | `HBASE_ROOT_DIR` |
 
-Two things **must** be fixed before the first run on a new machine:
+See `.env.example` for the full list. Never commit a real `.env`.
 
-1. **`spring.data.hbase.rootDir`** defaults to `file:///tmp/hbase/root_dir`
-   (override with the `HBASE_ROOT_DIR` environment variable).
-2. **MySQL root password**: configs read `SPRING_DATASOURCE_PASSWORD` from the environment (empty by default). If you
-   set `MYSQL_ROOT_PASSWORD` in `.env` (recommended), export the same
-   value as `SPRING_DATASOURCE_PASSWORD` when starting both services.
+## Demo flow (what demo.sh does)
 
-See `.env.example` for the full list.
-
-## Demo flow
-
-With middleware and both services up:
-
-1. **Create a merchant** (merchants service). Every merchants request
-   needs the header `token: imooc-passbook-merchants`
-   (`AuthCheckInterceptor` / `Constants.TOKEN`), otherwise it returns
-   HTTP 500 `Header 中缺少 token!`:
-   ```bash
-   curl -X POST http://localhost:9527/merchants/create \
-     -H 'Content-Type: application/json' \
-     -H 'token: imooc-passbook-merchants' \
-     -d '{"name":"Demo Coffee","logoUrl":"https://example.com/logo.png","businessLicenseUrl":"https://example.com/license.png","phone":"555-0100","address":"Chicago, IL"}'
-   # -> {"errorCode":0,"errorMsg":"","data":{"id":1}}
-   curl http://localhost:9527/merchants/1 -H 'token: imooc-passbook-merchants'
-   ```
-   (`POST /merchants/drop` publishes a coupon template to Kafka.)
-2. **Create a user** (passbook service):
-   `POST http://localhost:9528/passbook/createuser`
-3. **Claim a coupon template**:
-   `POST http://localhost:9528/passbook/gainpasstemplate`
-   — the template event flows merchants → Kafka → passbook; inventory
-   is tracked in Redis.
-4. **View the user's passes**:
-   `GET http://localhost:9528/passbook/userpassinfo`
-   and check remaining stock via
-   `GET http://localhost:9528/passbook/inventoryinfo`.
-5. **Redeem a pass**:
-   `POST http://localhost:9528/passbook/userusepass`,
-   then confirm with `GET http://localhost:9528/passbook/userusedpassinfo`.
-6. **Feedback**: `POST /passbook/createfeedback`,
-   `GET /passbook/getfeedback`.
-7. **Merchant token upload** (passbook service): `GET /upload` serves
-   the upload page, `POST /token` accepts the token file,
-   `GET /uploadStatus` reports progress.
-
-Request/response bodies are defined by the VO classes under
-`com.imooc.passbook.vo` in each module (e.g. `CreateMerchantsRequest`,
-`GainPassTemplateRequest`, `PassTemplate`, `InventoryResponse`).
+1. **Create a merchant** — every merchants request needs header
+   `token: imooc-passbook-merchants`, otherwise HTTP 500:
+   `POST http://localhost:9527/merchants/create` → `{"errorCode":0,...,"data":{"id":1}}`
+2. **Drop a coupon template (发券)**: `POST /merchants/drop` with
+   `{id, title, summary, desc, limit, hasToken, background, start, end}`
+   (start/end = epoch millis). Real profile: published to Kafka topic
+   `merchants-template`, consumed into HBase. Demo profile: HTTP ingest.
+3. **Create a user**: `POST http://localhost:9528/passbook/createuser`
+   with `{baseInfo:{name,age,sex}, otherInfo:{phone,address}}`.
+4. **Inventory**: `GET /passbook/inventoryinfo?userId=<id>` — templates
+   the user has not claimed yet.
+5. **Claim (领券)**: `POST /passbook/gainpasstemplate` with
+   `{userId, passTemplate:{...same object as dropped...}}` — the
+   template is looked up by row key `md5("<merchantId>_<title>")`,
+   limit is decremented.
+6. **My passes**: `GET /passbook/userpassinfo?userId=<id>`.
+7. **Redeem (核销)**: `POST /passbook/userusepass` with
+   `{userId, templateId:"<md5 row key>"}`. Redeeming again returns
+   `{"errorCode":-1,"errorMsg":"UserUsePass Error"}`.
+8. **Used passes**: `GET /passbook/userusedpassinfo?userId=<id>`.
+9. Also available: `POST /passbook/createfeedback`,
+   `GET /passbook/getfeedback?userId=<id>`, and the merchant token
+   upload page `GET /upload` (real profile; needs Redis).
 
 ## Known limitations / modernization path
 

@@ -5,6 +5,9 @@ spring:
     url: jdbc:mysql://127.0.0.1:3306/passbook?autoReconnect=true
     username: ${SPRING_DATASOURCE_USERNAME:root}
     password: ${SPRING_DATASOURCE_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: update
   kafka:
     bootstrap-servers: 127.0.0.1:9092
     consumer:

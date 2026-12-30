@@ -5,6 +5,7 @@ import com.imooc.passbook.constant.Constants;
 import com.imooc.passbook.vo.PassTemplate;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Profile;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.messaging.handler.annotation.Header;
@@ -17,6 +18,7 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
+@Profile("!demo")
 public class ConsumePassTemplate {
 
     /** pass 相关的 HBase 服务 */

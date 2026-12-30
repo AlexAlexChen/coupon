@@ -12,6 +12,11 @@ import com.imooc.passbook.vo.PassTemplate;
 import com.imooc.passbook.vo.Response;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.web.client.RestTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +34,13 @@ public class MerchantsServImpl implements IMerchantsServ {
 
     /** kafka 客户端 */
     private final KafkaTemplate<String, String> kafkaTemplate;
+
+    /** demo profile: publish over HTTP to passbook instead of Kafka */
+    @Value("${coupon.demo.enabled:false}")
+    private boolean demoEnabled;
+
+    @Value("${coupon.demo.passbook-url:http://localhost:9528}")
+    private String demoPassbookUrl;
 
     @Autowired
     public MerchantsServImpl(MerchantsDao merchantsDao,
@@ -85,12 +97,36 @@ public class MerchantsServImpl implements IMerchantsServ {
             response.setErrorMsg(errorCode.getDesc());
         } else {
             String passTemplate = JSON.toJSONString(template);
-            kafkaTemplate.send(
-                    Constants.TEMPLATE_TOPIC,
-                    Constants.TEMPLATE_TOPIC,
-                    passTemplate
-            );
-            log.info("DropPassTemplates: {}", passTemplate);
+            if (demoEnabled) {
+                // Demo profile has no Kafka: hand the same JSON to the
+                // passbook demo ingest endpoint, which stores it exactly
+                // like the Kafka consumer would.
+                HttpHeaders headers = new HttpHeaders();
+                headers.setContentType(MediaType.APPLICATION_JSON);
+                RestTemplate restTemplate = new RestTemplate();
+                // Sync the merchant record first: demo passbook has no
+                // shared MySQL merchants table to read it from.
+                restTemplate.postForObject(
+                        demoPassbookUrl + "/passbook/demo/merchant",
+                        new HttpEntity<>(JSON.toJSONString(
+                                merchantsDao.findById(template.getId())), headers),
+                        String.class);
+                String result = restTemplate.postForObject(
+                        demoPassbookUrl + "/passbook/demo/template",
+                        new HttpEntity<>(passTemplate, headers), String.class);
+                log.info("DemoDropPassTemplates: {} -> {}", passTemplate, result);
+                if (null == result || !result.contains("\"errorCode\":0")) {
+                    response.setErrorCode(-1);
+                    response.setErrorMsg("Demo passbook ingest failed: " + result);
+                }
+            } else {
+                kafkaTemplate.send(
+                        Constants.TEMPLATE_TOPIC,
+                        Constants.TEMPLATE_TOPIC,
+                        passTemplate
+                );
+                log.info("DropPassTemplates: {}", passTemplate);
+            }
         }
 
         return response;

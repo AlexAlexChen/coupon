@@ -13,12 +13,16 @@
 # for compatibility, NOT because they are current. Do not expose this
 # stack beyond localhost.
 #
-# NOTE: authored from config inspection; not smoke-tested. Verify on
-# first `docker compose up` (especially the HBase image).
+# NOTE: image tags verified to exist on Docker Hub (2026-12-30), but the
+# stack has NOT been smoke-tested end to end. For a demo recording use the
+# zero-middleware demo profile instead (see README). HBase tables pb:*
+# are not auto-created: run passbook/src/main/resources/passbook.hsh in
+# the HBase shell once (see README).
 
 services:
   mysql:
     image: mysql:5.7
+    platform: linux/amd64  # amd64-only image; emulated on Apple Silicon
     container_name: coupon-mysql
     environment:
       MYSQL_DATABASE: ${MYSQL_DATABASE:-passbook}
@@ -51,6 +55,7 @@ services:
   # spring.data.hbase.quorum=127.0.0.1:2181 expects.
   zookeeper:
     image: zookeeper:3.4
+    platform: linux/amd64  # amd64-only image; emulated on Apple Silicon
     container_name: coupon-zookeeper
     environment:
       ZOO_MY_ID: 1
@@ -60,6 +65,7 @@ services:
   kafka:
     # Broker 0.11 pairs with spring-kafka 1.1.1 (kafka-clients 0.10.2).
     image: wurstmeister/kafka:2.11-0.11.0.3
+    platform: linux/amd64  # amd64-only image; emulated on Apple Silicon
     container_name: coupon-kafka
     depends_on:
       - zookeeper
@@ -83,6 +89,7 @@ services:
   # at the original author's machine).
   hbase:
     image: harisekhon/hbase:latest
+    platform: linux/amd64  # amd64-only image; emulated on Apple Silicon
     container_name: coupon-hbase
     hostname: hbase
     ports:

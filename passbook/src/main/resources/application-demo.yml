@@ -1,0 +1,21 @@
+# Demo profile: no MySQL/Redis/Kafka/HBase needed.
+#   java -jar passbook/target/UserPassbook.jar --spring.profiles.active=demo
+# HBase + Redis are replaced by in-memory DemoPassbookService, the Kafka
+# consumer by POST /passbook/demo/{merchant,template}, and MySQL by an
+# in-memory H2 DB. All demo state resets on restart.
+spring:
+  autoconfigure:
+    exclude:
+      - com.spring4all.spring.boot.starter.hbase.boot.HbaseAutoConfiguration
+      - org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
+  datasource:
+    url: jdbc:h2:mem:coupon-demo;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+logging:
+  level:
+    root: INFO
