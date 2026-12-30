@@ -1,0 +1,101 @@
+# Local middleware for the Coupon Passbook project.
+#
+# Host ports match the committed application.yml files exactly, so the
+# services run against this stack with no config edits (except the
+# HBase rootDir + MySQL password notes in README.md):
+#   MySQL  127.0.0.1:3306   database `passbook`
+#   Kafka  127.0.0.1:9092   consumer group `passbook`
+#   Redis  127.0.0.1:6379   (passbook service only)
+#   HBase ZooKeeper 127.0.0.1:2181   (passbook service only)
+#
+# Versions are pinned to the era of the code (Spring Boot 1.5.3,
+# mysql-connector-java 5.1.41, spring-kafka 1.1.1 / kafka-clients 0.10)
+# for compatibility, NOT because they are current. Do not expose this
+# stack beyond localhost.
+#
+# NOTE: authored from config inspection; not smoke-tested. Verify on
+# first `docker compose up` (especially the HBase image).
+
+services:
+  mysql:
+    image: mysql:5.7
+    container_name: coupon-mysql
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-passbook}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-passbook}
+      # If you keep the empty password in application.yml, either set
+      # MYSQL_ALLOW_EMPTY_PASSWORD=yes instead, or export
+      # SPRING_DATASOURCE_PASSWORD with the same value as above when
+      # starting both services (recommended).
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - coupon-mysql-data:/var/lib/mysql
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:5-alpine
+    container_name: coupon-redis
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - coupon-redis-data:/data
+
+  # ZooKeeper for Kafka only. Deliberately NOT published on host 2181:
+  # that port belongs to HBase's ZooKeeper, which is what
+  # spring.data.hbase.quorum=127.0.0.1:2181 expects.
+  zookeeper:
+    image: zookeeper:3.4
+    container_name: coupon-zookeeper
+    environment:
+      ZOO_MY_ID: 1
+    expose:
+      - "2181"
+
+  kafka:
+    # Broker 0.11 pairs with spring-kafka 1.1.1 (kafka-clients 0.10.2).
+    image: wurstmeister/kafka:2.11-0.11.0.3
+    container_name: coupon-kafka
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_ADVERTISED_HOST_NAME: 127.0.0.1
+      KAFKA_ADVERTISED_PORT: 9092
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    ports:
+      - "127.0.0.1:9092:9092"
+    volumes:
+      - coupon-kafka-data:/kafka
+
+  # HBase standalone (bundles its own ZooKeeper, published on 2181 to
+  # match spring.data.hbase.quorum). Master UI on 16010, region server
+  # 16020. Best-effort for local demo: if this image/tag misbehaves,
+  # run a local HBase 1.x standalone install instead and keep 2181.
+  # Remember to fix spring.data.hbase.rootDir in
+  # passbook/src/main/resources/application.yml (it currently points
+  # at the original author's machine).
+  hbase:
+    image: harisekhon/hbase:latest
+    container_name: coupon-hbase
+    hostname: hbase
+    ports:
+      - "127.0.0.1:2181:2181"
+      - "127.0.0.1:16000:16000"
+      - "127.0.0.1:16010:16010"
+      - "127.0.0.1:16020:16020"
+      - "127.0.0.1:16030:16030"
+    volumes:
+      - coupon-hbase-data:/hbase-data
+
+volumes:
+  coupon-mysql-data:
+  coupon-redis-data:
+  coupon-kafka-data:
+  coupon-hbase-data:

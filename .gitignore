@@ -1,0 +1,20 @@
+# Secrets / local config
+.env
+
+# Build output
+target/
+*.class
+
+# Logs (application.yml writes these in each module dir)
+*.log
+
+# IDE
+.idea/
+*.iml
+.project
+.classpath
+.settings/
+.vscode/
+
+# OS
+.DS_Store
