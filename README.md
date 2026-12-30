@@ -87,10 +87,13 @@ for any SQL scripts before first run.
 
 ```bash
 # terminal 1 — merchants
-cd merchants && ./mvnw spring-boot:run      # http://localhost:9527
+cd merchants && mvn spring-boot:run         # http://localhost:9527
+# (./mvnw will not work: .mvn/wrapper/maven-wrapper.jar is not in the repo;
+#  use an installed Maven 3.x with JDK 8, or java -jar target/ImoocMerchants.jar
+#  after mvn -DskipTests package)
 
 # terminal 2 — passbook
-cd passbook && ./mvnw spring-boot:run       # http://localhost:9528
+cd passbook && mvn spring-boot:run          # http://localhost:9528
 ```
 
 Logs: `merchants/imooc-merchants.log`, `passbook/imooc-passbook.log`
@@ -125,10 +128,19 @@ See `.env.example` for the full list.
 
 With middleware and both services up:
 
-1. **Create a merchant** (merchants service):
-   `POST http://localhost:9527/merchants/create`
-   then fetch it with `GET http://localhost:9527/merchants/{id}`.
-   (`POST /merchants/drop` removes one.)
+1. **Create a merchant** (merchants service). Every merchants request
+   needs the header `token: imooc-passbook-merchants`
+   (`AuthCheckInterceptor` / `Constants.TOKEN`), otherwise it returns
+   HTTP 500 `Header 中缺少 token!`:
+   ```bash
+   curl -X POST http://localhost:9527/merchants/create \
+     -H 'Content-Type: application/json' \
+     -H 'token: imooc-passbook-merchants' \
+     -d '{"name":"Demo Coffee","logoUrl":"https://example.com/logo.png","businessLicenseUrl":"https://example.com/license.png","phone":"555-0100","address":"Chicago, IL"}'
+   # -> {"errorCode":0,"errorMsg":"","data":{"id":1}}
+   curl http://localhost:9527/merchants/1 -H 'token: imooc-passbook-merchants'
+   ```
+   (`POST /merchants/drop` publishes a coupon template to Kafka.)
 2. **Create a user** (passbook service):
    `POST http://localhost:9528/passbook/createuser`
 3. **Claim a coupon template**:
